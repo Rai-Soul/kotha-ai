@@ -1,4 +1,6 @@
-# WhatsApp AI Call Bot (Bangla + English)
+# Kotha AI · কথা
+
+**AI that picks up your WhatsApp calls** — Bangla + English.
 
 An AI that **answers WhatsApp voice calls** for a business — in natural Bangla by default,
 switching to English when the caller speaks English. Built with
@@ -48,7 +50,7 @@ Caller taps 📞 in WhatsApp
 ## 2. Install
 ```bash
 ssh -i <key> ubuntu@<server-ip>
-git clone https://github.com/Rai-Soul/whatsapp-ai-callbot.git && cd whatsapp-ai-callbot
+git clone https://github.com/Rai-Soul/kotha-ai.git && cd kotha-ai
 bash setup.sh                 # swap, Python 3.12 (uv), packages, firewall, Caddy, services
 nano ~/callbot/.env           # fill the values (see .env.example)
 sudo systemctl restart callbot && sudo systemctl start callbot-health.timer
