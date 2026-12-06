@@ -1,3 +1,5 @@
+![Kotha AI — AI that picks up your WhatsApp calls](docs/banner.png)
+
 # Kotha AI · কথা
 
 **AI that picks up your WhatsApp calls** — Bangla + English.
