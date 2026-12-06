@@ -1,0 +1,8 @@
+# /etc/caddy/Caddyfile — free automatic HTTPS. Replace the host with your domain,
+# or use <your-ip-with-dashes>.sslip.io if you have no domain (e.g. 84-12-151-237.sslip.io).
+callbot.example.com {
+	handle /whatsapp* {
+		reverse_proxy 127.0.0.1:7860
+	}
+	respond 404
+}

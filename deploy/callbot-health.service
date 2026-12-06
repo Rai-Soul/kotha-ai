@@ -1,0 +1,7 @@
+[Unit]
+Description=Travel Team call bot self-check
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/callbot/healthcheck.sh

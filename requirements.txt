@@ -1,0 +1,3 @@
+pipecat-ai[google,webrtc,runner,silero,local-smart-turn]==1.18.0
+python-dotenv
+aiohttp

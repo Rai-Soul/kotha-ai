@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# One-shot installer for Ubuntu 22.04/24.04 (tested on Oracle Cloud Always Free).
+# Usage: bash setup.sh        Safe to run again.
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")" && pwd -P)"
+DIR="$HOME/callbot"
+
+echo "== 1/6 Copy files to $DIR =="
+mkdir -p "$DIR"
+if [ "$SRC" != "$(cd "$DIR" && pwd -P)" ]; then
+  cp -f "$SRC"/{bot.py,prompt.py,wa_compat.py,knowledge.json,requirements.txt,healthcheck.sh,.env.example} "$DIR"/
+fi
+[ -f "$DIR/.env" ] || cp "$DIR/.env.example" "$DIR/.env"
+chmod +x "$DIR/healthcheck.sh"
+
+echo "== 2/6 Swap (helps 1 GB machines) =="
+if ! swapon --show | grep -q .; then
+  sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile
+  grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
+echo "== 3/6 Python 3.12 + packages (uv) =="
+command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+cd "$DIR"
+[ -d .venv ] || uv venv -p 3.12 .venv
+uv pip install -p .venv/bin/python -r requirements.txt
+
+echo "== 4/6 Firewall: HTTPS + UDP for call audio (saved across reboots) =="
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y iptables-persistent >/dev/null
+sudo iptables -C INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 5 -p tcp -m multiport --dports 80,443 -j ACCEPT
+sudo iptables -C INPUT -p udp --dport 32768:60999 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 5 -p udp --dport 32768:60999 -j ACCEPT
+sudo netfilter-persistent save >/dev/null
+
+echo "== 5/6 Caddy (free HTTPS reverse proxy) =="
+if ! command -v caddy >/dev/null; then
+  sudo apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl >/dev/null
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+  sudo apt-get update >/dev/null && sudo apt-get install -y caddy >/dev/null
+fi
+[ -f /etc/caddy/Caddyfile.callbot-done ] || {
+  IP=$(curl -s https://api.ipify.org || echo 127.0.0.1)
+  HOST="${CALLBOT_HOST:-$(echo "$IP" | tr . -).sslip.io}"
+  sed "s/callbot.example.com/$HOST/" "$SRC/deploy/Caddyfile" | sudo tee /etc/caddy/Caddyfile >/dev/null
+  sudo touch /etc/caddy/Caddyfile.callbot-done
+  sudo systemctl reload caddy || sudo systemctl restart caddy
+  echo "   Webhook URL: https://$HOST/whatsapp"
+}
+
+echo "== 6/6 Services (bot + 10-minute self-check) =="
+sudo cp "$SRC"/deploy/callbot.service "$SRC"/deploy/callbot-health.service "$SRC"/deploy/callbot-health.timer /etc/systemd/system/
+sudo sed -i "s#/home/ubuntu#$HOME#g; s#User=ubuntu#User=$USER#" /etc/systemd/system/callbot.service /etc/systemd/system/callbot-health.service
+sudo systemctl daemon-reload
+sudo systemctl enable callbot callbot-health.timer >/dev/null
+if grep -qE '^(GEMINI_API_KEY|WHATSAPP_TOKEN)=\s*$' .env; then
+  echo; echo ">>> Fill your secrets:  nano $DIR/.env   then:  sudo systemctl restart callbot && sudo systemctl start callbot-health.timer"
+else
+  sudo systemctl restart callbot && sudo systemctl start callbot-health.timer
+  sleep 6; systemctl is-active callbot
+fi
+echo "Done."
