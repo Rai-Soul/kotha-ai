@@ -1,0 +1,21 @@
+{
+  "company": {
+    "name": "Sunrise Dental Clinic",
+    "address": "Road 11, Dhanmondi, Dhaka",
+    "phone": "01XXXXXXXXX",
+    "hours": "Saturday to Thursday, 10am to 8pm. Friday closed.",
+    "services": ["Check-up", "Scaling", "Filling", "Root canal", "Braces consultation"]
+  },
+  "prices_bdt": {
+    "Check-up": "500",
+    "Scaling": "1,500",
+    "Filling": "from 1,200",
+    "Root canal": "Doctor confirms after X-ray",
+    "Braces consultation": "800"
+  },
+  "faq": [
+    {"q": "Do I need an appointment?", "a": "Walk-ins are welcome, but appointments are seen first."},
+    {"q": "Is parking available?", "a": "Street parking only."}
+  ],
+  "_note": "Example data. Copy this file, put in your own business, and point KNOWLEDGE_FILE at it."
+}

@@ -1,13 +1,25 @@
-"""System prompt for the Travel Team WhatsApp call bot.
+"""System prompt for the call bot.
 
-Built from knowledge.json (a copy of api/_bot/knowledge.json, the same data the
-text bot uses), so prices and processing times always match the website.
+Two ways to use it:
+1. Default: the Travel Team prompt below, built from knowledge.json.
+2. Your own business: set PROMPT_FILE=examples/prompt.example.md (or your copy) and
+   KNOWLEDGE_FILE=examples/knowledge.example.json. In the prompt file, {knowledge} is
+   replaced with the knowledge JSON and {business} with BUSINESS_NAME / company.name.
 """
 
 import json
+import os
 from pathlib import Path
 
-KNOWLEDGE = json.loads((Path(__file__).parent / "knowledge.json").read_text(encoding="utf-8"))
+HERE = Path(__file__).parent
+
+
+def _path(env: str, default: str) -> Path:
+    p = Path(os.getenv(env) or default)
+    return p if p.is_absolute() else HERE / p
+
+
+KNOWLEDGE = json.loads(_path("KNOWLEDGE_FILE", "knowledge.json").read_text(encoding="utf-8"))
 
 
 def _visa_lines() -> str:
@@ -21,7 +33,19 @@ def _visa_lines() -> str:
     return "\n".join(lines)
 
 
+def _custom_prompt() -> str | None:
+    if not os.getenv("PROMPT_FILE"):
+        return None
+    text = _path("PROMPT_FILE", "").read_text(encoding="utf-8")
+    business = os.getenv("BUSINESS_NAME") or KNOWLEDGE.get("company", {}).get("name", "our business")
+    return (text.replace("{business}", business)
+                .replace("{knowledge}", json.dumps(KNOWLEDGE, ensure_ascii=False, indent=1)))
+
+
 def build_prompt() -> str:
+    custom = _custom_prompt()
+    if custom:
+        return custom
     c = KNOWLEDGE.get("company", {})
     services = ", ".join(c.get("services", []))
     return f"""You are the phone assistant of {c.get('name', 'Travel Team Ltd.')}, a travel and visa agency in Banani, Dhaka (since {c.get('since', 'March 2021')}). You answer WhatsApp voice calls from customers. You are speaking out loud on a phone call.

@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install ruff -r requirements.txt
+      - name: Lint (errors only)
+        run: ruff check --select E9,F63,F7,F82 .
+      - name: Imports work
+        env:
+          GEMINI_API_KEY: ci-dummy
+        run: python -c "import bot, prompt, integrations, wa_compat; print('ok')"
+      - name: Example prompt builds
+        env:
+          PROMPT_FILE: examples/prompt.example.md
+          KNOWLEDGE_FILE: examples/knowledge.example.json
+        run: python -c "import prompt; t = prompt.build_prompt(); assert 'Sunrise' in t and '{knowledge}' not in t"
+      - name: Shell scripts
+        run: bash -n setup.sh healthcheck.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t kotha-ai .

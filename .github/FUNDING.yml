@@ -1,0 +1,6 @@
+# Shows the "Sponsor" button on the repo.
+# GitHub Sponsors does not pay out to Bangladesh yet, so we use Patreon (pays to a BD bank in BDT,
+# or Payoneer) and a direct "hire me for setup" link.
+# patreon: YOUR_PATREON_NAME      # <- uncomment after creating https://www.patreon.com/
+custom:
+  - "https://wa.me/8801407121121?text=Kotha%20AI%20-%20I%20want%20it%20set%20up%20for%20my%20business"

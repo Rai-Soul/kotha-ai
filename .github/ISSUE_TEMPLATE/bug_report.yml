@@ -1,0 +1,22 @@
+name: Bug report
+description: Something isn't working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "sudo journalctl -u callbot --since '10 min ago' | grep -E 'ERROR|whatsapp.client'  (remove tokens and phone numbers!)"
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Setup
+      placeholder: "Oracle E2.1.Micro, Ubuntu 24.04, TURN_MODE=smart, Pipecat 1.18"

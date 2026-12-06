@@ -1,4 +1,4 @@
-"""Travel Team AI call bot: answers WhatsApp voice calls with Gemini Live.
+"""Kotha AI: answers WhatsApp voice calls with Gemini Live (Pipecat).
 
 Run (on the server):
     python bot.py -t webrtc --whatsapp --host 127.0.0.1 --port 7860
@@ -32,8 +32,9 @@ from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService, Gemini
 from pipecat.services.llm_service import FunctionCallParams
 from pipecat.transports.base_transport import TransportParams
 
+import integrations as ig
 import wa_compat  # noqa: F401  (Meta BSUID call webhooks)
-from prompt import build_prompt
+from prompt import KNOWLEDGE, build_prompt
 
 load_dotenv(override=True)
 
@@ -42,17 +43,20 @@ SB_URL = os.getenv("SUPABASE_URL", "")
 SB_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 CALL_LIMIT_SEC = int(os.getenv("CALL_LIMIT_SEC", "180"))  # 3 minutes; caller may call again
 GRAPH = "https://graph.facebook.com/v23.0"
+BUSINESS = os.getenv("BUSINESS_NAME") or KNOWLEDGE.get("company", {}).get("name") or "Travel Team Ltd."
 
-ABUSE_WARNING = (
+_DEFAULT_ABUSE_WARNING = (
     "আপনার কলে অশালীন ভাষা ব্যবহার করা হয়েছে, তাই কলটি কেটে দেওয়া হয়েছে। "
     "এ ধরনের আচরণ আবার হলে নম্বরটি ব্লক করা হবে এবং প্রয়োজনে সাইবার নিরাপত্তা "
     "কর্তৃপক্ষের কাছে রিপোর্ট করা হতে পারে।\n\n"
     "Abusive language was used on this call, so it was ended. If it happens again, "
     "this number will be blocked and may be reported to the cyber security authorities.\n"
-    "- Travel Team Ltd."
+    "- {business}"
 )
+ABUSE_WARNING = (os.getenv("ABUSE_WARNING_TEXT") or _DEFAULT_ABUSE_WARNING).replace("\\n", "\n").replace("{business}", BUSINESS)
 
-PRODUCTS = ["flight", "hotel", "package", "visa", "transfer", "insurance", "activity", "job"]
+# Lead categories the save_lead tool may use (comma list in LEAD_PRODUCTS to change them).
+PRODUCTS = [p.strip() for p in (os.getenv("LEAD_PRODUCTS") or "flight,hotel,package,visa,transfer,insurance,activity,job").split(",") if p.strip()]
 
 SAVE_LEAD = FunctionSchema(
     name="save_lead",
@@ -101,7 +105,7 @@ def caller_phone(runner_args: RunnerArguments) -> str | None:
 
 
 async def save_lead(phone: str | None, args: dict) -> None:
-    product = args.get("product") if args.get("product") in PRODUCTS else "package"
+    product = args.get("product") if args.get("product") in PRODUCTS else PRODUCTS[0]
     body = {
         "product": product,
         "title": f"WhatsApp call: {args.get('summary', '')}"[:200],
@@ -158,7 +162,7 @@ def _user_params():
 async def run_bot(transport, phone: str | None):
     llm = GeminiLiveLLMService(
         api_key=os.environ["GEMINI_API_KEY"],
-        system_instruction=build_prompt(),
+        system_instruction=build_prompt() + ig.time_context(),
         tools=ToolsSchema(standard_tools=[SAVE_LEAD, END_CALL]),
         settings=GeminiLiveLLMService.Settings(
             model=os.getenv("GEMINI_LIVE_MODEL", "models/gemini-3.8-live"),
@@ -171,9 +175,17 @@ async def run_bot(transport, phone: str | None):
         ),
     )
 
+    record = ig.CallRecord(phone)
+
     async def on_save_lead(params: FunctionCallParams):
-        await save_lead(phone, dict(params.arguments))
+        lead = dict(params.arguments)
+        record.leads.append(lead)
+        await save_lead(phone, lead)
         await params.result_callback({"saved": True})
+        asyncio.create_task(ig.send_webhook("lead", {"caller": phone, **lead}))
+        asyncio.create_task(ig.notify_telegram(
+            f"📞 New call lead ({BUSINESS})\n{lead.get('product', '')}: {lead.get('summary', '')}\n"
+            f"Name: {lead.get('customer_name') or '-'}\nWhatsApp: {phone or 'browser test'}"))
 
     llm.register_function("save_lead", on_save_lead)
 
@@ -188,6 +200,7 @@ async def run_bot(transport, phone: str | None):
 
     async def on_end_call(params: FunctionCallParams):
         reason = params.arguments.get("reason", "done")
+        record.end_reason = reason
         await params.result_callback({"ok": True})
         if reason == "abusive":
             logger.warning(f"Abusive caller, ending call (caller={phone})")
@@ -196,18 +209,33 @@ async def run_bot(transport, phone: str | None):
 
     llm.register_function("end_call", on_end_call)
 
+    async def finish_call():
+        """Runs once per call: log line, webhook, optional WhatsApp follow-up."""
+        if record.closed:
+            return
+        record.closed = True
+        data = record.as_dict()
+        logger.info(f"Call summary: {data}")
+        ig.write_call_log(data)
+        await ig.send_webhook("call_ended", data)
+        if record.leads and record.end_reason != "abusive":
+            text = ig.followup_text(BUSINESS, record.leads[-1].get("summary", ""))
+            if text:
+                await send_whatsapp_text(phone, text)
+
     async def call_timer():
         await asyncio.sleep(max(CALL_LIMIT_SEC - 25, 5))
         if ending["done"]:
             return
         await task.queue_frame(LLMMessagesAppendFrame(
             messages=[{"role": "user", "content": (
-                "[SYSTEM: the 3-minute call limit is almost reached. In the caller's language, "
+                f"[SYSTEM: the {max(CALL_LIMIT_SEC // 60, 1)}-minute call limit is almost reached. In the caller's language, "
                 "briefly wrap up, say our team will follow up on WhatsApp, that they can call again "
                 "any time, and say goodbye. Do not call any tool.]")}],
             run_llm=True,
         ))
         await asyncio.sleep(25)
+        record.end_reason = "time_limit"
         await hang_up(0)
 
     context = LLMContext()
@@ -234,9 +262,11 @@ async def run_bot(transport, phone: str | None):
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info(f"Call ended (caller={phone})")
+        asyncio.create_task(finish_call())
         await task.cancel()
 
     await PipelineRunner(handle_sigint=False).run(task)
+    await finish_call()
 
 
 async def bot(runner_args: RunnerArguments):

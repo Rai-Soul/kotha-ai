@@ -1,36 +1,100 @@
-![Kotha AI — AI that picks up your WhatsApp calls](docs/banner.png)
+<p align="center">
+  <img src="docs/banner.png" alt="Kotha AI — AI that picks up your WhatsApp calls" width="100%">
+</p>
 
-# Kotha AI · কথা
+<h1 align="center">Kotha AI · কথা</h1>
 
-**AI that picks up your WhatsApp calls** — Bangla + English.
+<p align="center">
+  <b>Open-source AI receptionist that answers your WhatsApp Business calls</b><br>
+  Natural Bangla + English · self-hosted · runs on free cloud · MIT
+</p>
 
-An AI that **answers WhatsApp voice calls** for a business — in natural Bangla by default,
-switching to English when the caller speaks English. Built with
-[Pipecat](https://github.com/pipecat-ai/pipecat) + **Gemini Live** (native audio) and the
-**WhatsApp Cloud API Calling** feature. Runs 24/7 on a **free Oracle Cloud** VM.
+<p align="center">
+  <a href="https://github.com/Rai-Soul/kotha-ai/actions/workflows/ci.yml"><img src="https://github.com/Rai-Soul/kotha-ai/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-25D366" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.12-3776AB" alt="Python 3.12">
+  <a href="https://github.com/pipecat-ai/pipecat"><img src="https://img.shields.io/badge/Pipecat-1.18-6E56CF" alt="Pipecat"></a>
+  <img src="https://img.shields.io/badge/Gemini-Live-4285F4" alt="Gemini Live">
+  <a href="https://github.com/Rai-Soul/kotha-ai/stargazers"><img src="https://img.shields.io/github/stars/Rai-Soul/kotha-ai?style=social" alt="Stars"></a>
+</p>
 
-Made for [Travel Team Ltd.](https://www.travelteam.bd) (travel & visa agency, Dhaka). The prompt
-and `knowledge.json` are Travel Team's — replace them with your own business data.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#use-it-for-your-business">Your business</a> ·
+  <a href="#integrations">Integrations</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#support-the-project">Support</a>
+</p>
 
-```
-Caller taps 📞 in WhatsApp
-  → Meta sends a "calls" webhook ──► https://<your-host>/whatsapp  (Caddy, free HTTPS)
-  → bot.py pre-accepts + accepts the call (WebRTC audio, UDP)
-  → Gemini Live listens and speaks; Smart Turn v3 decides when the caller has finished
-  → save_lead tool records what the caller wants (optional Supabase table)
-```
+---
+
+A customer taps 📞 in WhatsApp → **Kotha AI picks up in a second**, greets them in Bangla,
+switches to English if they speak English, answers from *your* price list, takes their details,
+and pings you on Telegram. No call centre, no per-minute platform fees, no app to install.
+
+Built for [Travel Team Ltd.](https://www.travelteam.bd) (travel & visa agency, Dhaka) and
+running on its real WhatsApp line. Open-sourced so any business can do the same.
+
+## Why Kotha AI
+| | Kotha AI | Typical hosted voice-agent platforms |
+|---|---|---|
+| Cost to run | **Free**: Oracle Always Free VM + Gemini free tier | Per-minute fees + subscription |
+| Bangla (বাংলা) | **Native**, Dhaka-style spoken Bangla, auto-switch to English | Usually English-first |
+| Your data | **Self-hosted**: calls, leads and logs stay on your server | Stored by the vendor |
+| WhatsApp calling | **Direct** WhatsApp Cloud API Calling | Often phone numbers / SIP only |
+| Code | **MIT**, ~700 lines of Python you can read in an hour | Closed |
 
 ## Features
-- Bangla-first greeting, auto-switch to English, short natural replies (`prompt.py`)
-- Answers only from your data (`knowledge.json`) — never invents prices
-- Smart Turn v3 turn detection (23 languages incl. Bengali) or Gemini's own VAD (`TURN_MODE`)
-- 3-minute call limit, polite wrap-up, ends calls on abusive language (+ WhatsApp warning text)
-- Lead capture tool (`save_lead`) → Supabase (optional)
-- **Self-healing**: a 10-minute health check re-registers a disconnected number, re-subscribes the
-  app, restarts the bot, and logs to `~/callbot/health.log`
-- Fixes for current Meta payloads (`wa_compat.py`): BSUID callers (`from_user_id`), error objects
-  without `href`, and **de-duplication** of call events delivered twice
-- Browser test page — talk to the bot without WhatsApp
+**Conversation**
+- 🗣️ Speech-to-speech with **Gemini Live** (native audio, natural voice, 8+ voices)
+- 🇧🇩 Bangla-first greeting, auto-switch to English and back
+- ⏱️ **Smart Turn v3** turn detection (knows when a Bangla sentence is really finished) or Gemini VAD
+- 🙋 Barge-in: stop talking the moment the caller interrupts
+- 🕘 Knows the local day and time, so it can say "we're closed now, the team will call you back"
+
+**Business**
+- 📚 Answers **only** from your data (`knowledge.json`), never invents prices
+- 🧩 **Any business**: swap in your own prompt and knowledge file, no code changes
+- 📝 Lead capture tool (name, need, date, people) with custom categories
+- 📞 Call length limit with a polite wrap-up; handles abusive callers (warns, hangs up, sends a WhatsApp warning)
+- 💬 Optional WhatsApp follow-up message after each call
+
+**Integrations** (all optional, all free)
+- 🔔 **Telegram** alert for every new lead
+- 🔗 **Webhook** on every lead and call → n8n, Make, Zapier, Google Sheets, your CRM
+- 🗄️ Supabase table for leads
+- 📒 JSON-lines call log (`calls.jsonl`)
+
+**Operations**
+- 🩺 **Self-healing** health check every 10 minutes: re-registers a disconnected number,
+  re-subscribes the app, restarts the bot
+- 🧯 Fixes for real-world Meta payloads (`wa_compat.py`): BSUID callers, odd error objects,
+  **duplicate call events**
+- 🐳 Docker Compose with automatic HTTPS (Caddy), or a one-shot `setup.sh`
+- 🌐 Browser test page: talk to the bot without WhatsApp
+
+## How it works
+```
+Caller taps 📞 in WhatsApp
+  → Meta sends a "calls" webhook ──► https://<your-host>/whatsapp   (Caddy, free HTTPS)
+  → bot.py accepts the call (WebRTC audio over UDP)
+  → Gemini Live listens and speaks; Smart Turn v3 decides when the caller has finished
+  → save_lead → Supabase / webhook / Telegram;  call summary → calls.jsonl
+```
+
+## Quick start
+Two ways to run it. Both need the WhatsApp setup in [Connect WhatsApp](#connect-whatsapp-meta).
+
+**Docker** (any Linux server with a public IP; the Docker setup is new, so please report any problems)
+```bash
+git clone https://github.com/Rai-Soul/kotha-ai.git && cd kotha-ai
+cp .env.example .env && nano .env            # GEMINI_API_KEY + WhatsApp values
+CALLBOT_HOST=your.domain docker compose up -d   # or <ip-with-dashes>.sslip.io
+```
+Open TCP 80/443 and UDP 32768-60999. Your webhook URL is `https://your.domain/whatsapp`.
+
+**One script on a free Oracle VM**: see [the steps below](#install-on-a-free-oracle-vm-setupsh).
 
 ## What you need (all free)
 | Item | Where |
@@ -42,14 +106,16 @@ Caller taps 📞 in WhatsApp
 
 > A number used in the WhatsApp Business **app** (coexistence) cannot take API calls.
 
-## 1. Create the server
+## Install on a free Oracle VM (setup.sh)
+
+### 1. Create the server
 1. Oracle Cloud → Compute → Create instance → **Ubuntu 24.04**, shape **VM.Standard.A1.Flex**
    (2 OCPU / 12 GB) or **VM.Standard.E2.1.Micro**. Assign a public IPv4, download the SSH key.
 2. Networking → your VCN → Security List → **Add ingress rules**:
    - TCP `80` and `443` from `0.0.0.0/0`
    - UDP `32768-60999` from `0.0.0.0/0` (call audio)
 
-## 2. Install
+### 2. Install
 ```bash
 ssh -i <key> ubuntu@<server-ip>
 git clone https://github.com/Rai-Soul/kotha-ai.git && cd kotha-ai
@@ -60,7 +126,7 @@ sudo systemctl restart callbot && sudo systemctl start callbot-health.timer
 `setup.sh` prints your webhook URL, e.g. `https://84-12-151-237.sslip.io/whatsapp`
 (set `CALLBOT_HOST=your.domain` before running it to use your own domain).
 
-## 3. Connect WhatsApp (Meta)
+## Connect WhatsApp (Meta)
 1. **Permanent token**: Business Settings → Users → System users → add (Admin) → Assign assets:
    your app + WhatsApp account (full control) → **Generate token** → expiry **Never** → permissions
    `whatsapp_business_messaging`, `whatsapp_business_management` → put it in `WHATSAPP_TOKEN`.
@@ -83,7 +149,7 @@ sudo systemctl restart callbot && sudo systemctl start callbot-health.timer
 > Only subscribe your app to the WhatsApp account that owns the number. If the number shows up
 > under two accounts, Meta sends every call twice (the bot ignores duplicates, but keep it clean).
 
-## 4. Test in the browser (no WhatsApp)
+## Test in the browser (no WhatsApp)
 ```bash
 ssh -i <key> -L 7860:127.0.0.1:7860 ubuntu@<server-ip>
 ```
@@ -108,16 +174,84 @@ Open http://localhost:7860/client and talk.
 | "Calling cannot be enabled" (138015) | Messaging limit below 2,000/day → verify business, add payment method, grow volume |
 | Bot slow to answer | Lower `GEMINI_SILENCE_MS`, or use `TURN_MODE=smart`; a bigger VM (Ampere A1) helps |
 
+
+## Use it for your business
+No code changes. Copy the two example files and edit them:
+```bash
+cp examples/prompt.example.md my-prompt.md          # how the bot talks + rules
+cp examples/knowledge.example.json my-data.json     # your services, prices, hours, FAQ
+```
+```ini
+# .env
+PROMPT_FILE=my-prompt.md
+KNOWLEDGE_FILE=my-data.json
+BUSINESS_NAME=Sunrise Dental Clinic
+LEAD_PRODUCTS=checkup,scaling,filling,braces
+GEMINI_VOICE=Kore
+```
+`{business}` and `{knowledge}` in the prompt file are filled in automatically. Clinics,
+restaurants, schools, shops, real estate, service centres: anything that gets phone calls.
+
+## Integrations
+| `.env` | What you get |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` | Instant Telegram message for every lead |
+| `WEBHOOK_URL` | `POST` JSON for each lead and each finished call |
+| `FOLLOWUP_MESSAGE` | WhatsApp text to the caller after a call with a lead, e.g. `Thanks for calling {business}! We noted: {summary}` |
+| `CALL_LOG` | Path of the JSON-lines call log (default `calls.jsonl`, `off` to disable) |
+| `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` | Leads saved to a Supabase table (`docs/supabase.sql`) |
+
+Webhook payload when a call ends:
+```json
+{"event": "call_ended", "source": "kotha-ai", "caller": "8801XXXXXXXXX",
+ "started_at": "2026-12-06T21:19:38+06:00", "duration_sec": 74, "end_reason": "done",
+ "leads": [{"product": "visa", "summary": "Thailand tourist visa, 2 people, January", "customer_name": "Rahim"}]}
+```
+
 ## Files
 | File | Purpose |
 |---|---|
 | `bot.py` | Pipecat app: WhatsApp transport, Gemini Live, tools, call timer |
-| `prompt.py` | System prompt built from `knowledge.json` |
+| `prompt.py` | System prompt (Travel Team default, or your `PROMPT_FILE`) |
+| `integrations.py` | Webhook, Telegram, call log, follow-up, local time |
 | `wa_compat.py` | Compatibility patches for current Meta call webhooks |
-| `healthcheck.sh` + `deploy/callbot-health.*` | 10-minute self-check |
-| `deploy/callbot.service` | systemd unit |
-| `deploy/Caddyfile` | HTTPS reverse proxy |
+| `examples/` | Prompt + knowledge templates for your own business |
+| `setup.sh` · `deploy/` | One-shot installer, systemd units, Caddyfile |
+| `Dockerfile` · `docker-compose.yml` | Container setup with automatic HTTPS |
+| `healthcheck.sh` | 10-minute self-check and auto-repair |
 | `docs/supabase.sql` | Optional lead table |
+
+## Roadmap
+- [x] WhatsApp Cloud API calling (inbound)
+- [x] Bangla + English, Smart Turn v3
+- [x] Self-healing health check
+- [x] Webhook, Telegram alerts, call log, follow-up message
+- [x] Any-business prompt + knowledge files
+- [x] Docker Compose
+- [ ] Full call transcripts (caller + bot) in the call log
+- [ ] Call recording (opt-in, with consent message)
+- [ ] Outbound calls (call back a lead)
+- [ ] Simple web dashboard for calls and leads
+- [ ] More language presets (Hindi, Urdu, Arabic, Indonesian ...)
+- [ ] Google Sheets integration without a webhook tool
+- [ ] Knowledge from a website URL or PDF
+
+Want one of these? 👍 the issue, or pick it up: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Contributing
+PRs welcome, especially examples for new business types and languages.
+Start with issues labelled [`good first issue`](https://github.com/Rai-Soul/kotha-ai/labels/good%20first%20issue).
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Support the project
+Kotha AI is free and MIT-licensed. If it saves you a receptionist's salary:
+- ⭐ **Star the repo**: it helps others find it
+- 💚 **Sponsor**: use the **Sponsor** button at the top of the repo
+- 🛠️ **Hire me to set it up for your business** (WhatsApp, Meta approval, custom prompt, your data):
+  [message on WhatsApp](https://wa.me/8801407121121?text=Kotha%20AI%20-%20I%20want%20it%20set%20up%20for%20my%20business)
+
+## Star history
+[![Star History Chart](https://api.star-history.com/svg?repos=Rai-Soul/kotha-ai&type=Date)](https://star-history.com/#Rai-Soul/kotha-ai&Date)
 
 ## License
 [MIT](LICENSE) © 2026 MD Raisul Asad Ridoy (Travel Team Ltd.)
