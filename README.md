@@ -48,7 +48,8 @@ running on its real WhatsApp line. Open-sourced so any business can do the same.
 ## Features
 **Conversation**
 - 🗣️ Speech-to-speech with **Gemini Live** (native audio, natural voice, 8+ voices)
-- 🇧🇩 Bangla-first greeting, auto-switch to English and back
+- 🇧🇩 **Strict Bangla-first** rule (Bangla with English words stays Bangla; English only for real English speakers; never Hindi/Urdu)
+- 🔇 **Background-noise filter** (RNNoise) + stricter voice detection, so horns, TV and coughs don't cut the bot off
 - ⏱️ **Smart Turn v3** turn detection (knows when a Bangla sentence is really finished) or Gemini VAD
 - 🙋 Barge-in: stop talking the moment the caller interrupts
 - 🕘 Knows the local day and time, so it can say "we're closed now, the team will call you back"
@@ -57,8 +58,13 @@ running on its real WhatsApp line. Open-sourced so any business can do the same.
 - 📚 Answers **only** from your data (`knowledge.json`), never invents prices
 - 🧩 **Any business**: swap in your own prompt and knowledge file, no code changes
 - 📝 Lead capture tool (name, need, date, people) with custom categories
-- 📞 Call length limit with a polite wrap-up; handles abusive callers (warns, hangs up, sends a WhatsApp warning)
+- 📞 Call length limit with a polite wrap-up; handles abusive callers (warns, **really hangs up** the WhatsApp call, sends a WhatsApp warning)
 - 💬 Optional WhatsApp follow-up message after each call
+
+**Website calls** (new)
+- 🌐 One `<script>` tag adds an **AI CALL** button to any website: visitors talk to the same bot in the browser
+- 🧭 The bot can **open pages of your site** during the call ("I can take you to the booking page, shall I?"), and the call keeps going
+- 🔴 Call panel folds into a red **ON CALL** button; leads from logged-in visitors come with their phone number
 
 **Integrations** (all optional, all free)
 - 🔔 **Telegram** alert for every new lead
@@ -70,7 +76,7 @@ running on its real WhatsApp line. Open-sourced so any business can do the same.
 - 🩺 **Self-healing** health check every 10 minutes: re-registers a disconnected number,
   re-subscribes the app, restarts the bot
 - 🧯 Fixes for real-world Meta payloads (`wa_compat.py`): BSUID callers, odd error objects,
-  **duplicate call events**
+  **duplicate call events**, fresh ICE checks + public-IP candidate for calls that connect with no audio
 - 🐳 Docker Compose with automatic HTTPS (Caddy), or a one-shot `setup.sh`
 - 🌐 Browser test page: talk to the bot without WhatsApp
 
@@ -81,6 +87,10 @@ Caller taps 📞 in WhatsApp
   → bot.py accepts the call (WebRTC audio over UDP)
   → Gemini Live listens and speaks; Smart Turn v3 decides when the caller has finished
   → save_lead → Supabase / webhook / Telegram;  call summary → calls.jsonl
+
+Visitor taps AI CALL on your website (web/kotha-call.js)
+  → POST https://<your-host>/api/offer  (WebRTC, same bot)
+  → bot can send "open this page" over the call's data channel → your site opens it
 ```
 
 ## Quick start
@@ -155,6 +165,36 @@ ssh -i <key> -L 7860:127.0.0.1:7860 ubuntu@<server-ip>
 ```
 Open http://localhost:7860/client and talk.
 
+## Website calls (AI CALL button)
+Visitors can call your bot from your website, no WhatsApp needed. Add one line before `</body>`
+(served free from jsDelivr, or copy `web/kotha-call.js` to your own site):
+```html
+<script src="https://cdn.jsdelivr.net/gh/Rai-Soul/kotha-ai@main/web/kotha-call.js"
+        data-server="https://your.domain" data-label="AI CALL" defer></script>
+```
+`data-server` is your bot's host (the one in your Caddyfile; `/api/offer` must be proxied, as in
+`deploy/Caddyfile`). Try it with `web/demo.html`.
+
+**Let the bot open pages.** List them in your knowledge file; the bot offers them when they
+fit the conversation and opens one after the caller says yes:
+```json
+"website": {
+  "url": "https://sunrisedental.example",
+  "pages": [
+    {"id": "prices", "path": "/prices", "title": "Treatment prices"},
+    {"id": "book", "path": "/book", "title": "Book an appointment", "about": "pick a date and time"}
+  ]
+}
+```
+Only paths on your own site are opened. React / Vue / Svelte sites: add `data-navigate="spa"`
+(the page changes in place and the call keeps going). Other sites open the page in a new tab, so
+the call isn't cut. Or handle it yourself:
+```js
+window.addEventListener('kotha:navigate', (e) => { e.preventDefault(); router.push(e.detail.path); });
+```
+**Know who's calling.** For logged-in visitors, call `KothaCall.identify({ name, phone })`; the
+lead then has their number, and the bot won't ask for their name again.
+
 ## Operate
 | Task | Command |
 |---|---|
@@ -173,6 +213,10 @@ Open http://localhost:7860/client and talk.
 | `422 Validation error` | New Meta payload shape → see `wa_compat.py` |
 | "Calling cannot be enabled" (138015) | Messaging limit below 2,000/day → verify business, add payment method, grow volume |
 | Bot slow to answer | Lower `GEMINI_SILENCE_MS`, or use `TURN_MODE=smart`; a bigger VM (Ampere A1) helps |
+| Bot stops talking when there's noise | Keep `NOISE_FILTER=rnnoise`; raise `VAD_CONFIDENCE` / `VAD_START_SECS` |
+| Bot answers in English to Bangla callers | Keep `LANGUAGE_RULE=bangla` (default) |
+| First call after a pause has no audio, redial works | Set `PUBLIC_IP` in `.env`; `ICE_LOG_LEVEL=INFO` shows the ICE checks in the log |
+| Website button: "Could not connect" | `/api/offer` not proxied → add it to your Caddyfile (see `deploy/Caddyfile`) |
 
 
 ## Use it for your business
@@ -214,7 +258,8 @@ Webhook payload when a call ends:
 | `bot.py` | Pipecat app: WhatsApp transport, Gemini Live, tools, call timer |
 | `prompt.py` | System prompt (Travel Team default, or your `PROMPT_FILE`) |
 | `integrations.py` | Webhook, Telegram, call log, follow-up, local time |
-| `wa_compat.py` | Compatibility patches for current Meta call webhooks |
+| `wa_compat.py` | Compatibility patches for current Meta call webhooks, ICE fixes |
+| `web/kotha-call.js` · `web/demo.html` | Website call button (drop-in script) and a demo page |
 | `examples/` | Prompt + knowledge templates for your own business |
 | `setup.sh` · `deploy/` | One-shot installer, systemd units, Caddyfile |
 | `Dockerfile` · `docker-compose.yml` | Container setup with automatic HTTPS |
@@ -228,6 +273,8 @@ Webhook payload when a call ends:
 - [x] Webhook, Telegram alerts, call log, follow-up message
 - [x] Any-business prompt + knowledge files
 - [x] Docker Compose
+- [x] Website calls with page navigation (`web/kotha-call.js`)
+- [x] Background-noise filter, real hang-up, strict Bangla rule
 - [ ] Full call transcripts (caller + bot) in the call log
 - [ ] Call recording (opt-in, with consent message)
 - [ ] Outbound calls (call back a lead)

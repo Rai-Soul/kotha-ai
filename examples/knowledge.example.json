@@ -6,6 +6,15 @@
     "hours": "Saturday to Thursday, 10am to 8pm. Friday closed.",
     "services": ["Check-up", "Scaling", "Filling", "Root canal", "Braces consultation"]
   },
+  "website": {
+    "url": "https://sunrisedental.example",
+    "pages": [
+      {"id": "prices", "path": "/prices", "title": "Treatment prices"},
+      {"id": "book", "path": "/book", "title": "Book an appointment", "about": "pick a date and time"},
+      {"id": "doctors", "path": "/doctors", "title": "Our doctors"},
+      {"id": "location", "path": "/contact", "title": "Address and map"}
+    ]
+  },
   "prices_bdt": {
     "Check-up": "500",
     "Scaling": "1,500",

@@ -96,8 +96,11 @@ def followup_text(business: str, summary: str) -> str | None:
 class CallRecord:
     """Collects what happened on one call; flushed once when the call ends."""
 
-    def __init__(self, phone: str | None):
+    def __init__(self, phone: str | None, channel: str = "whatsapp", page: str | None = None):
         self.phone = phone
+        self.channel = channel  # "whatsapp" or "website"
+        self.page = page  # website calls: the page the caller started on
+        self.pages_opened: list[str] = []
         self.started = time.time()
         self.started_at = local_now().isoformat(timespec="seconds")
         self.leads: list[dict] = []
@@ -107,6 +110,8 @@ class CallRecord:
     def as_dict(self) -> dict:
         return {
             "caller": self.phone,
+            "channel": self.channel,
+            **({"page": self.page, "pages_opened": self.pages_opened} if self.channel == "website" else {}),
             "started_at": self.started_at,
             "duration_sec": round(time.time() - self.started),
             "end_reason": self.end_reason,

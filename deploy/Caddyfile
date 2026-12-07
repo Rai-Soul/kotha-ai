@@ -4,5 +4,9 @@ callbot.example.com {
 	handle /whatsapp* {
 		reverse_proxy 127.0.0.1:7860
 	}
+	# Website calls (web/kotha-call.js). Pipecat's runner allows any origin (CORS *).
+	handle /api/offer* {
+		reverse_proxy 127.0.0.1:7860
+	}
 	respond 404
 }

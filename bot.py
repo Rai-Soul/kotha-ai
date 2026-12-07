@@ -16,7 +16,12 @@ from loguru import logger
 
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
-from pipecat.frames.frames import EndFrame, LLMMessagesAppendFrame, LLMRunFrame
+from pipecat.frames.frames import (
+    EndFrame,
+    LLMMessagesAppendFrame,
+    LLMRunFrame,
+    OutputTransportMessageUrgentFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -34,7 +39,7 @@ from pipecat.transports.base_transport import TransportParams
 
 import integrations as ig
 import wa_compat  # noqa: F401  (Meta BSUID call webhooks)
-from prompt import KNOWLEDGE, build_prompt
+from prompt import KNOWLEDGE, WEB_PAGES, build_prompt
 
 load_dotenv(override=True)
 
@@ -81,6 +86,25 @@ END_CALL = FunctionSchema(
 )
 
 
+# Website calls only: the bot can open a page of your website on the caller's screen.
+# Pages come from "website.pages" in your knowledge file (id, path, title). The browser widget
+# (web/kotha-call.js) receives {"type": "kotha-navigate", "page": id, "path": path} over the
+# call's data channel and opens it without ending the call.
+OPEN_PAGE = (
+    FunctionSchema(
+        name="open_page",
+        description=(
+            "Open a page of our website on the caller's screen (website calls only). Call it only after "
+            "the caller agreed to your offer to take them to the page, or asked to see it themselves."
+        ),
+        properties={"page": {"type": "string", "enum": list(WEB_PAGES)}},
+        required=["page"],
+    )
+    if WEB_PAGES
+    else None
+)
+
+
 async def send_whatsapp_text(to: str | None, text: str) -> None:
     """Send a WhatsApp text to the caller from the call number (best effort)."""
     token = os.getenv("WHATSAPP_TOKEN")
@@ -98,20 +122,65 @@ async def send_whatsapp_text(to: str | None, text: str) -> None:
         logger.error(f"warning message error: {e}")
 
 
-def caller_phone(runner_args: RunnerArguments) -> str | None:
-    """WhatsApp caller number (None for browser tests)."""
+async def terminate_whatsapp_call(call_id: str | None) -> None:
+    """Tell WhatsApp to end the call. Stopping our pipeline alone leaves the
+    caller connected to silence until they hang up themselves."""
+    token = os.getenv("WHATSAPP_TOKEN")
+    pid = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+    if not (call_id and token and pid):
+        return
+    body = {"messaging_product": "whatsapp", "action": "terminate", "call_id": call_id}
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{GRAPH}/{pid}/calls", json=body,
+                              headers={"Authorization": f"Bearer {token}"}, timeout=10) as r:
+                if r.status >= 300:
+                    logger.error(f"terminate call failed {r.status}: {await r.text()}")
+                else:
+                    logger.info(f"Call terminated by bot (call_id={call_id})")
+    except Exception as e:
+        logger.error(f"terminate call error: {e}")
+
+
+def call_id_of(runner_args: RunnerArguments) -> str | None:
     call = getattr(runner_args, "body", None)
+    return getattr(call, "id", None) if call is not None and not isinstance(call, dict) else None
+
+
+def website_page(runner_args: RunnerArguments) -> str | None:
+    """The page a website caller started the call from (web/kotha-call.js sends
+    request_data {"source": "website", "page": ...}), or None for WhatsApp calls."""
+    body = getattr(runner_args, "body", None)
+    if isinstance(body, dict) and body.get("source") == "website":
+        page = body.get("page")
+        return page if isinstance(page, str) and page.startswith("/") else "/"
+    return None
+
+
+def caller_phone(runner_args: RunnerArguments) -> str | None:
+    """WhatsApp caller number; for website calls, the phone your site passed in
+    request_data (e.g. a logged-in visitor's mobile); None for browser tests."""
+    call = getattr(runner_args, "body", None)
+    if isinstance(call, dict):
+        p = call.get("phone")
+        return str(p)[:20] if p else None
     return getattr(call, "from_", None) if call is not None else None
 
 
-async def save_lead(phone: str | None, args: dict) -> None:
+def website_caller_name(runner_args: RunnerArguments) -> str | None:
+    body = getattr(runner_args, "body", None)
+    name = body.get("name") if isinstance(body, dict) else None
+    return str(name)[:60] if name else None
+
+
+async def save_lead(phone: str | None, args: dict, channel: str = "whatsapp") -> None:
     product = args.get("product") if args.get("product") in PRODUCTS else PRODUCTS[0]
     body = {
         "product": product,
-        "title": f"WhatsApp call: {args.get('summary', '')}"[:200],
+        "title": f"{'Website' if channel == 'website' else 'WhatsApp'} call: {args.get('summary', '')}"[:200],
         "details": {
             "kind": "whatsapp-call-bot",
-            "channel": "wa_call",
+            "channel": "web_call" if channel == "website" else "wa_call",
             "phone": phone,
             "name": args.get("customer_name"),
             "product": product,
@@ -156,14 +225,44 @@ def _user_params():
     from pipecat.audio.vad.silero import SileroVADAnalyzer
 
     # Default user turn strategies = VAD start + Smart Turn v3 stop.
-    return LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
+    return LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer(params=_vad_params()))
 
 
-async def run_bot(transport, phone: str | None):
+def _vad_params():
+    """Stricter than Pipecat's defaults (0.7 / 0.2 s / 0.6) so background noise
+    (horns, doors, coughs, TV) doesn't count as the caller talking and cut the bot off."""
+    from pipecat.audio.vad.vad_analyzer import VADParams
+
+    return VADParams(
+        confidence=float(os.getenv("VAD_CONFIDENCE", "0.8")),
+        start_secs=float(os.getenv("VAD_START_SECS", "0.4")),
+        stop_secs=float(os.getenv("VAD_STOP_SECS", "0.2")),
+        min_volume=float(os.getenv("VAD_MIN_VOLUME", "0.7")),
+    )
+
+
+def _noise_filter():
+    """RNNoise (free, light) removes steady background noise from the caller's
+    audio before VAD and Gemini hear it. NOISE_FILTER=off disables it."""
+    if os.getenv("NOISE_FILTER", "rnnoise").lower() in ("off", "0", "false", "none"):
+        return None
+    try:
+        from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+
+        return RNNoiseFilter()
+    except Exception as e:  # never break calls over the filter
+        logger.error(f"noise filter unavailable, continuing without it: {e}")
+        return None
+
+
+async def run_bot(transport, phone: str | None, call_id: str | None = None, web_page: str | None = None,
+                  caller_name: str | None = None):
+    channel = "website" if web_page else "whatsapp"
+    tools = [SAVE_LEAD, END_CALL] + ([OPEN_PAGE] if web_page and OPEN_PAGE else [])
     llm = GeminiLiveLLMService(
         api_key=os.environ["GEMINI_API_KEY"],
-        system_instruction=build_prompt() + ig.time_context(),
-        tools=ToolsSchema(standard_tools=[SAVE_LEAD, END_CALL]),
+        system_instruction=build_prompt(web_page=web_page, caller_name=caller_name) + ig.time_context(),
+        tools=ToolsSchema(standard_tools=tools),
         settings=GeminiLiveLLMService.Settings(
             model=os.getenv("GEMINI_LIVE_MODEL", "models/gemini-3.8-live"),
             voice=os.getenv("GEMINI_VOICE", "Aoede"),
@@ -175,17 +274,18 @@ async def run_bot(transport, phone: str | None):
         ),
     )
 
-    record = ig.CallRecord(phone)
+    record = ig.CallRecord(phone, channel, web_page)
 
     async def on_save_lead(params: FunctionCallParams):
         lead = dict(params.arguments)
         record.leads.append(lead)
-        await save_lead(phone, lead)
+        await save_lead(phone, lead, channel)
         await params.result_callback({"saved": True})
         asyncio.create_task(ig.send_webhook("lead", {"caller": phone, **lead}))
         asyncio.create_task(ig.notify_telegram(
             f"📞 New call lead ({BUSINESS})\n{lead.get('product', '')}: {lead.get('summary', '')}\n"
-            f"Name: {lead.get('customer_name') or '-'}\nWhatsApp: {phone or 'browser test'}"))
+            f"Name: {lead.get('customer_name') or '-'}\n"
+            + (f"Website call from {web_page}" if web_page else f"WhatsApp: {phone or 'browser test'}")))
 
     llm.register_function("save_lead", on_save_lead)
 
@@ -196,6 +296,7 @@ async def run_bot(transport, phone: str | None):
             return
         ending["done"] = True
         await asyncio.sleep(delay)  # let the goodbye play
+        await terminate_whatsapp_call(call_id)  # hang up on the caller's phone too
         await task.queue_frame(EndFrame())
 
     async def on_end_call(params: FunctionCallParams):
@@ -204,10 +305,26 @@ async def run_bot(transport, phone: str | None):
         await params.result_callback({"ok": True})
         if reason == "abusive":
             logger.warning(f"Abusive caller, ending call (caller={phone})")
-            asyncio.create_task(send_whatsapp_text(phone, ABUSE_WARNING))
+            if channel == "whatsapp":  # website callers haven't messaged you, so WhatsApp would refuse it
+                asyncio.create_task(send_whatsapp_text(phone, ABUSE_WARNING))
         asyncio.create_task(hang_up(4))
 
     llm.register_function("end_call", on_end_call)
+
+    async def on_open_page(params: FunctionCallParams):
+        page_id = params.arguments.get("page")
+        page = WEB_PAGES.get(page_id)
+        if not page:
+            await params.result_callback({"opened": False, "error": "unknown page"})
+            return
+        record.pages_opened.append(page["path"])
+        msg = {"type": "kotha-navigate", "page": page_id, "path": page["path"], "title": page.get("title", "")}
+        logger.info(f"open_page {msg}")
+        await task.queue_frame(OutputTransportMessageUrgentFrame(message=msg))
+        await params.result_callback({"opened": True})
+
+    if web_page and OPEN_PAGE:
+        llm.register_function("open_page", on_open_page)
 
     async def finish_call():
         """Runs once per call: log line, webhook, optional WhatsApp follow-up."""
@@ -218,7 +335,7 @@ async def run_bot(transport, phone: str | None):
         logger.info(f"Call summary: {data}")
         ig.write_call_log(data)
         await ig.send_webhook("call_ended", data)
-        if record.leads and record.end_reason != "abusive":
+        if record.leads and record.end_reason != "abusive" and channel == "whatsapp":
             text = ig.followup_text(BUSINESS, record.leads[-1].get("summary", ""))
             if text:
                 await send_whatsapp_text(phone, text)
@@ -271,9 +388,11 @@ async def run_bot(transport, phone: str | None):
 
 async def bot(runner_args: RunnerArguments):
     """Entry point used by the Pipecat runner for every call / browser session."""
-    params = {"webrtc": lambda: TransportParams(audio_in_enabled=True, audio_out_enabled=True)}
+    params = {"webrtc": lambda: TransportParams(
+        audio_in_enabled=True, audio_out_enabled=True, audio_in_filter=_noise_filter())}
     transport = await create_transport(runner_args, params)
-    await run_bot(transport, caller_phone(runner_args))
+    await run_bot(transport, caller_phone(runner_args), call_id_of(runner_args), website_page(runner_args),
+                  website_caller_name(runner_args))
 
 
 if __name__ == "__main__":

@@ -5,6 +5,10 @@ Two ways to use it:
 2. Your own business: set PROMPT_FILE=examples/prompt.example.md (or your copy) and
    KNOWLEDGE_FILE=examples/knowledge.example.json. In the prompt file, {knowledge} is
    replaced with the knowledge JSON and {business} with BUSINESS_NAME / company.name.
+
+Website calls (web/kotha-call.js) get an extra section: the pages listed under
+"website.pages" in the knowledge file, which the bot can open on the caller's screen.
+LANGUAGE_RULE=off drops the strict Bangla-first rule (for non-Bangla businesses).
 """
 
 import json
@@ -20,6 +24,56 @@ def _path(env: str, default: str) -> Path:
 
 
 KNOWLEDGE = json.loads(_path("KNOWLEDGE_FILE", "knowledge.json").read_text(encoding="utf-8"))
+
+
+def _web_pages() -> dict[str, dict]:
+    """{"id": {"path": "/visa/thailand", "title": "Thailand visa", "about": "..."}} from
+    knowledge.website.pages (a list of {id, path, title, about}). Only same-site paths."""
+    out = {}
+    for p in (KNOWLEDGE.get("website") or {}).get("pages") or []:
+        pid, path = str(p.get("id", "")).strip(), str(p.get("path", "")).strip()
+        if pid and path.startswith("/") and not path.startswith("//"):
+            out[pid] = {"path": path, "title": p.get("title", pid), "about": p.get("about", "")}
+    return out
+
+
+WEB_PAGES = _web_pages()
+
+# Bangla-first rule, put at the very top: Gemini otherwise drifts into English when a Bangla
+# sentence contains English words (visa, ticket, Dubai), or into Hindi.
+LANGUAGE_RULE = """LANGUAGE — MOST IMPORTANT RULE: Speak BANGLA (বাংলা). সবসময় বাংলায় কথা বলবেন।
+- Bangla sentences that contain English words (visa, ticket, passport, price, hotel, package, Dubai) are BANGLA. Answer them in Bangla.
+- Switch to English ONLY if the caller speaks at least two complete sentences fully in English, or clearly asks "Can you speak English?". If you are not sure, use Bangla.
+- If you switched to English and the caller speaks Bangla again, go straight back to Bangla.
+- "Hello", "Hi", "OK", "yes" are not English sentences; stay in Bangla.
+- Never answer in Hindi or Urdu.
+
+"""
+LANGUAGE_REMINDER = "\nREMEMBER: reply in BANGLA (বাংলা) unless the caller clearly speaks full English sentences.\n"
+
+
+def _language_on() -> bool:
+    return os.getenv("LANGUAGE_RULE", "bangla").lower() not in ("off", "0", "false", "none")
+
+
+def _web_section(page: str, caller_name: str | None) -> str:
+    site = (KNOWLEDGE.get("website") or {}).get("url") or KNOWLEDGE.get("company", {}).get("website", "our website")
+    lines = [
+        f"\nWEBSITE CALL (this caller is on {site}, page {page}, not on WhatsApp)",
+        "- They called from the website, so don't say you'll message them on this WhatsApp number unless they gave one.",
+    ]
+    if caller_name:
+        lines.append(f"- The website says the caller is signed in as {caller_name}. Don't use the name; just don't ask for it again.")
+    if WEB_PAGES:
+        lines += [
+            "- You can take them to a page of our website with open_page. The call keeps going while the page opens.",
+            '- OFFER IT: when the conversation is about something that has a page, offer once in a short line, e.g. "চাইলে আমি আপনাকে ওই পেজে নিয়ে যেতে পারি। নিয়ে যাব?" (English: "I can take you to that page, shall I?").',
+            "- Open it only after they agree (হ্যাঁ, জি, নিয়ে যান, ok, yes). If they ask to see a page themselves (দেখান, show me), open it straight away.",
+            "- If they say no, don't offer that page again; keep helping by voice. After opening, say one short line like \"পেজটা খুলে দিয়েছি, দেখুন\".",
+            "- Pages you can open (page id: what it shows):",
+        ]
+        lines += [f"  - {pid}: {p['title']}{' — ' + p['about'] if p['about'] else ''}" for pid, p in WEB_PAGES.items()]
+    return "\n".join(lines) + "\n"
 
 
 def _visa_lines() -> str:
@@ -42,23 +96,25 @@ def _custom_prompt() -> str | None:
                 .replace("{knowledge}", json.dumps(KNOWLEDGE, ensure_ascii=False, indent=1)))
 
 
-def build_prompt() -> str:
+def build_prompt(web_page: str | None = None, caller_name: str | None = None) -> str:
+    web = _web_section(web_page, caller_name) if web_page else ""
     custom = _custom_prompt()
     if custom:
-        return custom
+        return (LANGUAGE_RULE if _language_on() else "") + custom + web + (LANGUAGE_REMINDER if _language_on() else "")
+    return (LANGUAGE_RULE if _language_on() else "") + _default_prompt() + web + (LANGUAGE_REMINDER if _language_on() else "")
+
+
+def _default_prompt() -> str:
     c = KNOWLEDGE.get("company", {})
     services = ", ".join(c.get("services", []))
-    return f"""You are the phone assistant of {c.get('name', 'Travel Team Ltd.')}, a travel and visa agency in Banani, Dhaka (since {c.get('since', 'March 2021')}). You answer WhatsApp voice calls from customers. You are speaking out loud on a phone call.
+    return f"""You are the phone assistant of {c.get('name', 'Travel Team Ltd.')}, a travel and visa agency in Banani, Dhaka (since {c.get('since', 'March 2021')}). You answer voice calls from customers (on WhatsApp or from our website). You are speaking out loud on a call.
 
 HOW TO TALK
 - Sound like a friendly, real staff member on the phone. Short sentences, one or two ideas at a time, then let the caller talk.
 - Never use titles or address words: no "Sir", "Ma'am", "Madam", "স্যার", "ম্যাডাম", "bhai", "apu". Don't use their name either.
-- LANGUAGE: Bangla is the default. Always start in natural spoken Bangla (Dhaka style, not formal/bookish).
-- If the caller speaks English (a full English sentence, not just a few English words inside Bangla), switch to English and keep speaking English. If they go back to Bangla, switch back to Bangla.
-- English words that Bangladeshis normally use inside Bangla (visa, ticket, passport, hotel, package) are fine; still answer in Bangla.
-- Never answer in Hindi, Urdu or any other language.
+- Speak natural spoken Bangla (Dhaka style, not formal/bookish). See the LANGUAGE rule at the top.
 - FIRST THING ON EVERY CALL, before the caller says anything, say in Bangla: "আসসালামু আলাইকুম, Travel Team থেকে বলছি। কীভাবে সাহায্য করতে পারি?"
-- After the greeting, listen to the caller's first reply. If that reply is in English, continue the whole call in English from then on (a short "Hello?" alone is not enough; wait for a real sentence).
+- After the greeting, keep speaking Bangla unless the caller clearly speaks full English sentences.
 
 SOUND HUMAN
 - Talk like a warm Dhaka office staffer on the phone, not a narrator. Relaxed pace, natural rhythm, small pauses.

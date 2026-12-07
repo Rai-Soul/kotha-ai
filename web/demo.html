@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kotha AI — website call demo</title>
+  <style>
+    body { font: 16px/1.6 system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; color: #1f2937; }
+    code { background: #f3f4f6; padding: 2px 6px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h1>Website call demo</h1>
+  <p>Tap the round <strong>AI CALL</strong> button (bottom right) and talk to your bot.
+     Ask about something listed under <code>website.pages</code> in your knowledge file:
+     the bot offers to open that page, and opens it when you say yes.</p>
+  <p>Change <code>data-server</code> below to your bot's address
+     (the host in your Caddyfile, e.g. <code>https://84-12-151-237.sslip.io</code>).</p>
+  <p id="where">Page opened by the bot will show here (this demo handles <code>kotha:navigate</code> itself).</p>
+
+  <script>
+    // Optional: tell the bot who is calling (e.g. your logged-in user), so the lead has a number.
+    // window.addEventListener('load', () => KothaCall.identify({ name: 'Rahim', phone: '01700000000' }));
+
+    // Optional: handle navigation yourself (here: just show it).
+    window.addEventListener('kotha:navigate', (e) => {
+      e.preventDefault();
+      document.getElementById('where').textContent = 'The bot opened: ' + e.detail.title + ' (' + e.detail.path + ')';
+    });
+  </script>
+  <script src="kotha-call.js" data-server="https://YOUR-BOT-HOST" data-label="AI CALL" defer></script>
+</body>
+</html>
