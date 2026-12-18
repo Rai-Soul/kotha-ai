@@ -23,7 +23,7 @@ Look for issues labelled **`good first issue`**. Ideas that are always welcome:
 - Every new feature is **off by default** and switched on with a `.env` value.
 - Nothing may raise inside a call: log the error and carry on.
 - Keep it free: no paid services required.
-- Run `ruff check --select E9,F63,F7,F82 .` and `python -c "import bot"` before opening a PR.
+- Run `ruff check --select E9,F63,F7,F82 .`, `python -m pytest -q` and `python -c "import bot"` before opening a PR.
 - Never commit `.env`, tokens, phone numbers of real customers or call logs.
 
 ## Pull requests

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # One-shot installer for Ubuntu 22.04/24.04 (tested on Oracle Cloud Always Free).
 # Usage: bash setup.sh        Safe to run again.
+#        CALLBOT_HOST=bot.example.com WEB_ORIGIN=https://www.example.com bash setup.sh
+#        (WEB_ORIGIN: your website, for the AI CALL button; leave it out to keep website calls off)
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd -P)"
 DIR="$HOME/callbot"
@@ -8,7 +10,8 @@ DIR="$HOME/callbot"
 echo "== 1/6 Copy files to $DIR =="
 mkdir -p "$DIR"
 if [ "$SRC" != "$(cd "$DIR" && pwd -P)" ]; then
-  cp -f "$SRC"/{bot.py,prompt.py,wa_compat.py,knowledge.json,requirements.txt,healthcheck.sh,.env.example} "$DIR"/
+  cp -f "$SRC"/{bot.py,prompt.py,integrations.py,wa_compat.py,knowledge.json,requirements.txt,healthcheck.sh,.env.example} "$DIR"/
+  cp -rf "$SRC"/examples "$DIR"/
 fi
 [ -f "$DIR/.env" ] || cp "$DIR/.env.example" "$DIR/.env"
 chmod +x "$DIR/healthcheck.sh"
@@ -42,10 +45,13 @@ fi
 [ -f /etc/caddy/Caddyfile.callbot-done ] || {
   IP=$(curl -s https://api.ipify.org || echo 127.0.0.1)
   HOST="${CALLBOT_HOST:-$(echo "$IP" | tr . -).sslip.io}"
-  sed "s/callbot.example.com/$HOST/" "$SRC/deploy/Caddyfile" | sudo tee /etc/caddy/Caddyfile >/dev/null
+  ORIGIN="${WEB_ORIGIN:-https://www.your-website.example}"
+  sed -e "s#callbot.example.com#$HOST#" -e "s#https://www.your-website.example#$ORIGIN#" "$SRC/deploy/Caddyfile" \
+    | sudo tee /etc/caddy/Caddyfile >/dev/null
   sudo touch /etc/caddy/Caddyfile.callbot-done
   sudo systemctl reload caddy || sudo systemctl restart caddy
   echo "   Webhook URL: https://$HOST/whatsapp"
+  [ -n "${WEB_ORIGIN:-}" ] && echo "   Website calls allowed from: $WEB_ORIGIN" || echo "   Website calls: off (set WEB_ORIGIN and edit /etc/caddy/Caddyfile to turn on)"
 }
 
 echo "== 6/6 Services (bot + 10-minute self-check) =="

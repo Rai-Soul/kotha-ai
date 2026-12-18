@@ -5,7 +5,7 @@
  *   <script src="https://YOUR-BOT-HOST/kotha-call.js" data-server="https://YOUR-BOT-HOST" defer></script>
  *
  * Options (data-* attributes on the script tag):
- *   data-server    Bot address (required), e.g. https://84-12-151-237.sslip.io
+ *   data-server    Bot address (required), e.g. https://203-0-113-10.sslip.io
  *   data-label     Button label (default "AI CALL")
  *   data-title     Panel title (default the page's <title>)
  *   data-color     Accent colour (default #ff7a1a)

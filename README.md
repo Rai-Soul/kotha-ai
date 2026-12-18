@@ -133,7 +133,7 @@ bash setup.sh                 # swap, Python 3.12 (uv), packages, firewall, Cadd
 nano ~/callbot/.env           # fill the values (see .env.example)
 sudo systemctl restart callbot && sudo systemctl start callbot-health.timer
 ```
-`setup.sh` prints your webhook URL, e.g. `https://84-12-151-237.sslip.io/whatsapp`
+`setup.sh` prints your webhook URL, e.g. `https://203-0-113-10.sslip.io/whatsapp`
 (set `CALLBOT_HOST=your.domain` before running it to use your own domain).
 
 ## Connect WhatsApp (Meta)
@@ -172,8 +172,11 @@ Visitors can call your bot from your website, no WhatsApp needed. Add one line b
 <script src="https://cdn.jsdelivr.net/gh/Rai-Soul/kotha-ai@main/web/kotha-call.js"
         data-server="https://your.domain" data-label="AI CALL" defer></script>
 ```
-`data-server` is your bot's host (the one in your Caddyfile; `/api/offer` must be proxied, as in
-`deploy/Caddyfile`). Try it with `web/demo.html`.
+`data-server` is your bot's host (the one in your Caddyfile). Website calls are **off until you set
+`WEB_ORIGIN`** to your site (e.g. `https://www.your-site.com`): Caddy then lets only pages on that site
+start a call (`deploy/Caddyfile`, or `WEB_ORIGIN=... bash setup.sh`, or `WEB_ORIGIN` in `.env` for Docker).
+`MAX_WEB_CALLS` (default 3 at once) and `WEB_CALLS_PER_HOUR` (default 30) keep strangers from using up
+your Gemini quota. Try it with `web/demo.html` (serve it from your `WEB_ORIGIN`).
 
 **Let the bot open pages.** List them in your knowledge file; the bot offers them when they
 fit the conversation and opens one after the caller says yes:

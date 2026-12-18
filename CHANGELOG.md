@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+**Security**
+- Website calls are now **off until you set `WEB_ORIGIN`**: Caddy only proxies `/api/offer` for requests from
+  your own site. If you use the AI CALL button, set `WEB_ORIGIN` (Docker: `.env`; setup.sh: `WEB_ORIGIN=... bash setup.sh`,
+  or edit `/etc/caddy/Caddyfile`).
+- New limits `MAX_WEB_CALLS` (3 at once) and `WEB_CALLS_PER_HOUR` (30); calls over the limit are refused
+  without opening a Gemini session.
+- The page, name and phone a website sends are cleaned before they reach the prompt, the lead or Telegram.
+
+**Fixes**
+- `setup.sh` now copies `integrations.py` and `examples/` (a fresh install crashed on start).
+- The call-limit timer stops when the caller hangs up early.
+- `healthcheck.sh` no longer breaks on `.env` values with spaces (e.g. `FOLLOWUP_MESSAGE`).
+- Docs use a reserved example address (`203-0-113-10.sslip.io`).
+- CI runs unit tests (`tests/`) and validates the Caddyfile.
+
 ## v1.2 — 2026-12-07
 Everything learned running Kotha AI on real calls at Travel Team Ltd.
 
