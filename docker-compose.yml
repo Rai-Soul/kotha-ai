@@ -1,5 +1,6 @@
 # One command:  CALLBOT_HOST=your.domain docker compose up -d
-# No domain? Use your IP with dashes + .sslip.io, e.g. CALLBOT_HOST=84-12-151-237.sslip.io
+# Website calls: also set WEB_ORIGIN=https://www.your-site.com (in .env or on the command line).
+# No domain? Use your IP with dashes + .sslip.io, e.g. CALLBOT_HOST=203-0-113-10.sslip.io
 # Open TCP 80/443 and UDP 32768-60999 on your server firewall.
 services:
   bot:
@@ -19,9 +20,20 @@ services:
     network_mode: host
     environment:
       CALLBOT_HOST: ${CALLBOT_HOST:?set CALLBOT_HOST to your domain or IP.sslip.io}
-    command: >
-      sh -c 'printf "%s {\n handle /whatsapp* {\n  reverse_proxy 127.0.0.1:7860\n }\n handle /api/offer* {\n  reverse_proxy 127.0.0.1:7860\n }\n respond 404\n}\n" "$$CALLBOT_HOST" > /etc/caddy/Caddyfile
-      && caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+      # Website calls: only pages on this origin may start one (e.g. https://www.your-site.com).
+      # Empty = website calls off.
+      WEB_ORIGIN: ${WEB_ORIGIN:-}
+    command:
+      - sh
+      - -c
+      - |
+        {
+          printf '%s {\n handle /whatsapp* {\n  reverse_proxy 127.0.0.1:7860\n }\n' "$$CALLBOT_HOST"
+          if [ -n "$$WEB_ORIGIN" ]; then
+            printf ' @webcall {\n  path /api/offer*\n  header Origin %s\n }\n handle @webcall {\n  reverse_proxy 127.0.0.1:7860\n }\n' "$$WEB_ORIGIN"
+          fi
+          printf ' respond 404\n}\n'
+        } > /etc/caddy/Caddyfile && caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     volumes:
       - caddy_data:/data
 

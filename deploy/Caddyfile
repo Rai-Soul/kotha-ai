@@ -1,11 +1,17 @@
 # /etc/caddy/Caddyfile — free automatic HTTPS. Replace the host with your domain,
-# or use <your-ip-with-dashes>.sslip.io if you have no domain (e.g. 84-12-151-237.sslip.io).
+# or use <your-ip-with-dashes>.sslip.io if you have no domain (e.g. 203-0-113-10.sslip.io).
 callbot.example.com {
 	handle /whatsapp* {
 		reverse_proxy 127.0.0.1:7860
 	}
-	# Website calls (web/kotha-call.js). Pipecat's runner allows any origin (CORS *).
-	handle /api/offer* {
+	# Website calls (web/kotha-call.js). Only pages on your own website may start one:
+	# replace the origin below with your site (https:// + host, no slash at the end).
+	# Left as is, website calls stay off. setup.sh fills it in from WEB_ORIGIN.
+	@webcall {
+		path /api/offer*
+		header Origin https://www.your-website.example
+	}
+	handle @webcall {
 		reverse_proxy 127.0.0.1:7860
 	}
 	respond 404

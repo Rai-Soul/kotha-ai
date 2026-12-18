@@ -10,13 +10,17 @@ and none of them can break a call (all errors are logged and swallowed).
                         ({business} and {summary} are filled in)
   TIMEZONE              IANA zone for "now" given to the bot (default Asia/Dhaka),
                         so it knows if the office is open
+  MAX_WEB_CALLS         website calls allowed at the same time (default 3; 0 = website calls off)
+  WEB_CALLS_PER_HOUR    website calls allowed per hour, all visitors together (default 30)
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -117,3 +121,78 @@ class CallRecord:
             "end_reason": self.end_reason,
             "leads": self.leads,
         }
+
+
+# --- Website calls: clean what the browser sends -----------------------------
+# Anyone can POST to /api/offer, so everything in request_data is untrusted. These
+# values end up in the system prompt, the lead and the Telegram alert, so keep them
+# short and plain (no new lines or markup that could smuggle instructions to the bot).
+
+_PAGE_RE = re.compile(r"^/[A-Za-z0-9/_.~%+-]{0,120}$")
+
+
+def clean_page(page) -> str:
+    """A same-site path like /visa/thailand, or "/" if it looks like anything else."""
+    if isinstance(page, str):
+        page = page.split("?", 1)[0].split("#", 1)[0]
+        if _PAGE_RE.match(page) and not page.startswith("//"):
+            return page
+    return "/"
+
+
+def clean_name(name) -> str | None:
+    """Letters (any script, Bangla included), digits, spaces and . ' - only, at most
+    40 characters; None if nothing is left."""
+    if not name:
+        return None
+    text = "".join(c if unicodedata.category(c)[0] in "LMN" or c in ".'-" else " " for c in str(name))
+    text = re.sub(r"\s+", " ", text).strip()[:40].strip()
+    return text or None
+
+
+def clean_phone(phone) -> str | None:
+    """Digits with an optional leading +, 6 to 15 digits; None otherwise."""
+    if not phone:
+        return None
+    text = str(phone).strip()
+    digits = re.sub(r"[\s().-]", "", text)
+    if re.fullmatch(r"\+?[0-9]{6,15}", digits):
+        return digits
+    return None
+
+
+class WebCallGate:
+    """Caps website calls so strangers can't use up your Gemini quota.
+
+    max_live: calls at the same time (0 turns website calls off).
+    per_hour: calls started in the last 60 minutes, all visitors together.
+    """
+
+    def __init__(self, max_live: int, per_hour: int, clock=time.monotonic):
+        self.max_live = max_live
+        self.per_hour = per_hour
+        self.live = 0
+        self._starts: list[float] = []
+        self._clock = clock
+
+    @classmethod
+    def from_env(cls) -> "WebCallGate":
+        def num(name: str, default: int) -> int:
+            try:
+                return max(int(_env(name) or default), 0)
+            except ValueError:
+                return default
+
+        return cls(num("MAX_WEB_CALLS", 3), num("WEB_CALLS_PER_HOUR", 30))
+
+    def try_start(self) -> bool:
+        now = self._clock()
+        self._starts = [t for t in self._starts if now - t < 3600]
+        if self.max_live <= 0 or self.live >= self.max_live or len(self._starts) >= self.per_hour:
+            return False
+        self.live += 1
+        self._starts.append(now)
+        return True
+
+    def finish(self) -> None:
+        self.live = max(self.live - 1, 0)

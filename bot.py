@@ -3,8 +3,9 @@
 Run (on the server):
     python bot.py -t webrtc --whatsapp --host 127.0.0.1 --port 7860
 
-- /whatsapp  : Meta call webhook (forwarded by www.travelteam.bd/api/whatsapp)
-- /client    : browser test page (talk to the same bot without WhatsApp)
+- /whatsapp  : Meta call webhook
+- /api/offer : website calls (web/kotha-call.js); Caddy only lets your own site in (WEB_ORIGIN)
+- /client    : browser test page (talk to the same bot without WhatsApp; not exposed by Caddy)
 """
 
 import asyncio
@@ -49,6 +50,8 @@ SB_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 CALL_LIMIT_SEC = int(os.getenv("CALL_LIMIT_SEC", "180"))  # 3 minutes; caller may call again
 GRAPH = "https://graph.facebook.com/v23.0"
 BUSINESS = os.getenv("BUSINESS_NAME") or KNOWLEDGE.get("company", {}).get("name") or "Travel Team Ltd."
+# Limits website calls (MAX_WEB_CALLS at once, WEB_CALLS_PER_HOUR) so strangers can't burn your Gemini quota.
+WEB_GATE = ig.WebCallGate.from_env()
 
 _DEFAULT_ABUSE_WARNING = (
     "আপনার কলে অশালীন ভাষা ব্যবহার করা হয়েছে, তাই কলটি কেটে দেওয়া হয়েছে। "
@@ -152,8 +155,7 @@ def website_page(runner_args: RunnerArguments) -> str | None:
     request_data {"source": "website", "page": ...}), or None for WhatsApp calls."""
     body = getattr(runner_args, "body", None)
     if isinstance(body, dict) and body.get("source") == "website":
-        page = body.get("page")
-        return page if isinstance(page, str) and page.startswith("/") else "/"
+        return ig.clean_page(body.get("page"))
     return None
 
 
@@ -162,15 +164,13 @@ def caller_phone(runner_args: RunnerArguments) -> str | None:
     request_data (e.g. a logged-in visitor's mobile); None for browser tests."""
     call = getattr(runner_args, "body", None)
     if isinstance(call, dict):
-        p = call.get("phone")
-        return str(p)[:20] if p else None
+        return ig.clean_phone(call.get("phone"))
     return getattr(call, "from_", None) if call is not None else None
 
 
 def website_caller_name(runner_args: RunnerArguments) -> str | None:
     body = getattr(runner_args, "body", None)
-    name = body.get("name") if isinstance(body, dict) else None
-    return str(name)[:60] if name else None
+    return ig.clean_name(body.get("name")) if isinstance(body, dict) else None
 
 
 async def save_lead(phone: str | None, args: dict, channel: str = "whatsapp") -> None:
@@ -206,7 +206,7 @@ async def save_lead(phone: str | None, args: dict, channel: str = "whatsapp") ->
 
 # Turn detection. TURN_MODE=smart: local Silero VAD + Pipecat Smart Turn v3
 # (understands when a Bangla/English sentence is really finished) drives Gemini.
-# TURN_MODE=gemini (default): Gemini's own server-side VAD.
+# TURN_MODE=gemini (the code's default if unset; .env.example sets smart): Gemini's own server-side VAD.
 SMART_TURN = os.getenv("TURN_MODE", "gemini").lower() == "smart"
 if SMART_TURN:
     GEMINI_VAD = GeminiVADParams(disabled=True)
@@ -290,11 +290,18 @@ async def run_bot(transport, phone: str | None, call_id: str | None = None, web_
     llm.register_function("save_lead", on_save_lead)
 
     ending = {"done": False}
+    timers: list[asyncio.Task] = []
+
+    def stop_timers():
+        for t in timers:
+            if t is not asyncio.current_task():
+                t.cancel()
 
     async def hang_up(delay: float):
         if ending["done"]:
             return
         ending["done"] = True
+        stop_timers()
         await asyncio.sleep(delay)  # let the goodbye play
         await terminate_whatsapp_call(call_id)  # hang up on the caller's phone too
         await task.queue_frame(EndFrame())
@@ -374,16 +381,36 @@ async def run_bot(transport, phone: str | None, call_id: str | None = None, web_
         logger.info(f"Call connected (caller={phone})")
         # Ask the model to greet first.
         await task.queue_frames([LLMRunFrame()])
-        asyncio.create_task(call_timer())
+        timers.append(asyncio.create_task(call_timer()))
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info(f"Call ended (caller={phone})")
+        ending["done"] = True  # the caller already hung up: no wrap-up, no terminate request
+        stop_timers()
         asyncio.create_task(finish_call())
         await task.cancel()
 
-    await PipelineRunner(handle_sigint=False).run(task)
+    try:
+        await PipelineRunner(handle_sigint=False).run(task)
+    finally:
+        stop_timers()
     await finish_call()
+
+
+async def refuse_call(transport):
+    """Website call over the limit: connect and hang up at once, without opening a Gemini session."""
+    task = PipelineTask(Pipeline([transport.input(), transport.output()]))
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        await task.queue_frame(EndFrame())
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        await task.cancel()
+
+    await PipelineRunner(handle_sigint=False).run(task)
 
 
 async def bot(runner_args: RunnerArguments):
@@ -391,8 +418,17 @@ async def bot(runner_args: RunnerArguments):
     params = {"webrtc": lambda: TransportParams(
         audio_in_enabled=True, audio_out_enabled=True, audio_in_filter=_noise_filter())}
     transport = await create_transport(runner_args, params)
-    await run_bot(transport, caller_phone(runner_args), call_id_of(runner_args), website_page(runner_args),
-                  website_caller_name(runner_args))
+    web_page = website_page(runner_args)
+    if web_page and not WEB_GATE.try_start():
+        logger.warning(f"Website call refused: limit reached ({WEB_GATE.live} live, MAX_WEB_CALLS / WEB_CALLS_PER_HOUR)")
+        await refuse_call(transport)
+        return
+    try:
+        await run_bot(transport, caller_phone(runner_args), call_id_of(runner_args), web_page,
+                      website_caller_name(runner_args))
+    finally:
+        if web_page:
+            WEB_GATE.finish()
 
 
 if __name__ == "__main__":

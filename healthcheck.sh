@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
-# Travel Team call bot self-check (runs every 10 min via callbot-health.timer).
+# Kotha AI call bot self-check (runs every 10 min via callbot-health.timer).
 # Auto-fixes: bot not subscribed to the WhatsApp account, service stopped.
 # Read status: cat ~/callbot/health.log | tail
 set -u
 cd "$(dirname "$0")"
-set -a; . ./.env; set +a
+# Read only the values we need from .env (sourcing it with bash breaks on values with spaces,
+# e.g. FOLLOWUP_MESSAGE=Thanks for calling ...). Strips inline "  # comments" and quotes.
+envget() {
+  grep -E "^$1=" .env 2>/dev/null | tail -n 1 | cut -d= -f2- \
+    | sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/'
+}
+WHATSAPP_TOKEN=$(envget WHATSAPP_TOKEN)
+WHATSAPP_PHONE_NUMBER_ID=$(envget WHATSAPP_PHONE_NUMBER_ID)
+WHATSAPP_WABA_ID=$(envget WHATSAPP_WABA_ID)
+WHATSAPP_PIN=$(envget WHATSAPP_PIN)
+META_APP_ID=$(envget META_APP_ID)
 G=https://graph.facebook.com/v23.0
 A="Authorization: Bearer $WHATSAPP_TOKEN"
 PID="$WHATSAPP_PHONE_NUMBER_ID"
