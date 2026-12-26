@@ -3,13 +3,23 @@
 ## Unreleased
 **Security**
 - Website calls are now **off until you set `WEB_ORIGIN`**: Caddy only proxies `/api/offer` for requests from
-  your own site. If you use the AI CALL button, set `WEB_ORIGIN` (Docker: `.env`; setup.sh: `WEB_ORIGIN=... bash setup.sh`,
-  or edit `/etc/caddy/Caddyfile`).
+  your own site. If you use the AI CALL button, set `WEB_ORIGIN` in `.env`, then run `setup.sh` or `docker compose up -d` again.
 - New limits `MAX_WEB_CALLS` (3 at once) and `WEB_CALLS_PER_HOUR` (30); calls over the limit are refused
   without opening a Gemini session.
 - The page, name and phone a website sends are cleaned before they reach the prompt, the lead or Telegram.
+- The limits now cover every browser call, and WhatsApp messages are only sent for real WhatsApp calls.
+  A browser call that never connects is closed after 45 seconds.
+- Pipecat 1.19.0 and newer minimum versions of three libraries, for their security fixes.
+
+**Changed**
+- Default voice model is now Gemini Live 1 (`models/gemini-live-1`). A `GEMINI_LIVE_MODEL` line already in your `.env` still wins.
+- The bot stops with a clear message if `GEMINI_API_KEY` is empty: everyone uses their own free key.
 
 **Fixes**
+- `KNOWLEDGE_FILE`, `PUBLIC_IP` and the `ICE_*` settings in `.env` now work with `setup.sh` (they were read too late).
+- `setup.sh`: updates the Caddyfile on servers that are already installed, reads `WEB_ORIGIN` from `.env`, works on
+  servers with an empty firewall list, and never overwrites a different bot in `~/callbot` or a Caddyfile you changed.
+- `web/kotha-call.js`: pressing End while the browser asks for the microphone now really cancels the call.
 - `setup.sh` now copies `integrations.py` and `examples/` (a fresh install crashed on start).
 - The call-limit timer stops when the caller hangs up early.
 - `healthcheck.sh` no longer breaks on `.env` values with spaces (e.g. `FOLLOWUP_MESSAGE`).

@@ -6,7 +6,7 @@ callbot.example.com {
 	}
 	# Website calls (web/kotha-call.js). Only pages on your own website may start one:
 	# replace the origin below with your site (https:// + host, no slash at the end).
-	# Left as is, website calls stay off. setup.sh fills it in from WEB_ORIGIN.
+	# Left as is, website calls stay off. setup.sh fills it in from WEB_ORIGIN (in .env or the shell).
 	@webcall {
 		path /api/offer*
 		header Origin https://www.your-website.example

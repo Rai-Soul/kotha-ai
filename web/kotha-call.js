@@ -95,6 +95,7 @@
   // ---------- state ----------
   var pc = null, stream = null, audio = null, timer = null, started = 0;
   var state = 'idle'; // idle | connecting | live | error
+  var attempt = 0; // goes up on every start and hang-up, so a call that was ended while connecting stays ended
 
   function fmt(s) {
     var m = Math.floor(s / 60), r = s % 60;
@@ -155,17 +156,20 @@
   }
 
   function start() {
-    if (pc) return;
+    if (pc || state === 'connecting') return;
     if (!navigator.mediaDevices || !window.RTCPeerConnection) {
       state = 'error';
       render('This browser cannot make calls. Try Chrome, Edge or Safari.');
       return;
     }
+    var mine = ++attempt;
+    function ended() { return mine !== attempt; }
     state = 'connecting';
     render('Connecting… allow the microphone');
     navigator.mediaDevices
       .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       .then(function (s) {
+        if (ended()) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream = s;
         pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
         s.getTracks().forEach(function (t) { pc.addTrack(t, s); });
@@ -194,32 +198,39 @@
             hangUp(pc.connectionState === 'failed' ? 'Call dropped. Try again.' : 'Call ended.');
           }
         };
-        return pc.createOffer()
-          .then(function (o) { return pc.setLocalDescription(o); })
-          .then(function () { return waitIce(pc); })
+        var conn = pc;
+        return conn.createOffer()
+          .then(function (o) { return conn.setLocalDescription(o); })
+          .then(function () { return waitIce(conn); })
           .then(function () {
+            if (ended()) return null;
             var data = { source: 'website', page: location.pathname };
             if (who.name) data.name = String(who.name).slice(0, 60);
             if (who.phone) data.phone = String(who.phone).slice(0, 20);
             return fetch(SERVER + '/api/offer', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, request_data: data }),
+              body: JSON.stringify({ sdp: conn.localDescription.sdp, type: conn.localDescription.type, request_data: data }),
             });
           })
           .then(function (r) {
+            if (!r) return null;
             if (!r.ok) throw new Error('server ' + r.status);
             return r.json();
           })
-          .then(function (ans) { return pc.setRemoteDescription({ sdp: ans.sdp, type: ans.type }); });
+          .then(function (ans) {
+            if (ans && !ended()) return conn.setRemoteDescription({ sdp: ans.sdp, type: ans.type });
+          });
       })
       .catch(function (e) {
+        if (ended()) return;
         var denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
         hangUp(denied ? '🔒 Microphone blocked. Allow it in the address bar, then try again.' : 'Could not connect. Try again in a moment.', true);
       });
   }
 
   function hangUp(text, isError) {
+    attempt++;
     if (timer) { clearInterval(timer); timer = null; }
     if (pc) { try { pc.close(); } catch (e) {} pc = null; }
     if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
