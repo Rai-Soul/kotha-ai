@@ -10,10 +10,14 @@ Run (on the server):
 
 import asyncio
 import os
+import sys
 
 import aiohttp
 from dotenv import load_dotenv
 from loguru import logger
+
+# Before our own modules: they read settings (KNOWLEDGE_FILE, PUBLIC_IP, ICE_* ...) when imported.
+load_dotenv(override=True)
 
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
@@ -42,16 +46,16 @@ import integrations as ig
 import wa_compat  # noqa: F401  (Meta BSUID call webhooks)
 from prompt import KNOWLEDGE, WEB_PAGES, build_prompt
 
-load_dotenv(override=True)
-
 SB_URL = os.getenv("SUPABASE_URL", "")
 # Public (publishable) key, same one the website and text bot use for inserting leads.
 SB_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 CALL_LIMIT_SEC = int(os.getenv("CALL_LIMIT_SEC", "180"))  # 3 minutes; caller may call again
 GRAPH = "https://graph.facebook.com/v23.0"
 BUSINESS = os.getenv("BUSINESS_NAME") or KNOWLEDGE.get("company", {}).get("name") or "Travel Team Ltd."
-# Limits website calls (MAX_WEB_CALLS at once, WEB_CALLS_PER_HOUR) so strangers can't burn your Gemini quota.
+# Limits browser calls (MAX_WEB_CALLS at once, WEB_CALLS_PER_HOUR) so strangers can't burn your Gemini quota.
 WEB_GATE = ig.WebCallGate.from_env()
+# A browser call that hasn't connected after this long gives its place back.
+WEB_CONNECT_SEC = 45
 
 _DEFAULT_ABUSE_WARNING = (
     "আপনার কলে অশালীন ভাষা ব্যবহার করা হয়েছে, তাই কলটি কেটে দেওয়া হয়েছে। "
@@ -150,9 +154,16 @@ def call_id_of(runner_args: RunnerArguments) -> str | None:
     return getattr(call, "id", None) if call is not None and not isinstance(call, dict) else None
 
 
+def is_whatsapp_call(runner_args: RunnerArguments) -> bool:
+    """True only for calls from Meta's signed webhook, which carry Pipecat's call object.
+    Everything else came from a browser (/api/offer), whatever its request_data says."""
+    return call_id_of(runner_args) is not None
+
+
 def website_page(runner_args: RunnerArguments) -> str | None:
     """The page a website caller started the call from (web/kotha-call.js sends
-    request_data {"source": "website", "page": ...}), or None for WhatsApp calls."""
+    request_data {"source": "website", "page": ...}), or None for WhatsApp calls
+    and the browser test page."""
     body = getattr(runner_args, "body", None)
     if isinstance(body, dict) and body.get("source") == "website":
         return ig.clean_page(body.get("page"))
@@ -257,14 +268,14 @@ def _noise_filter():
 
 async def run_bot(transport, phone: str | None, call_id: str | None = None, web_page: str | None = None,
                   caller_name: str | None = None):
-    channel = "website" if web_page else "whatsapp"
+    channel = "whatsapp" if call_id else "website"  # "website" = any browser call
     tools = [SAVE_LEAD, END_CALL] + ([OPEN_PAGE] if web_page and OPEN_PAGE else [])
     llm = GeminiLiveLLMService(
         api_key=os.environ["GEMINI_API_KEY"],
         system_instruction=build_prompt(web_page=web_page, caller_name=caller_name) + ig.time_context(),
         tools=ToolsSchema(standard_tools=tools),
         settings=GeminiLiveLLMService.Settings(
-            model=os.getenv("GEMINI_LIVE_MODEL", "models/gemini-3.8-live"),
+            model=os.getenv("GEMINI_LIVE_MODEL", "models/gemini-live-1"),
             voice=os.getenv("GEMINI_VOICE", "Aoede"),
             # Default speech language Bangla; the prompt switches to English for English callers.
             language=os.getenv("GEMINI_LANGUAGE", "bn-IN"),
@@ -285,7 +296,8 @@ async def run_bot(transport, phone: str | None, call_id: str | None = None, web_
         asyncio.create_task(ig.notify_telegram(
             f"📞 New call lead ({BUSINESS})\n{lead.get('product', '')}: {lead.get('summary', '')}\n"
             f"Name: {lead.get('customer_name') or '-'}\n"
-            + (f"Website call from {web_page}" if web_page else f"WhatsApp: {phone or 'browser test'}")))
+            + (f"WhatsApp: {phone or '-'}" if channel == "whatsapp"
+               else f"Website call from {web_page or 'the test page'}, phone: {phone or '-'}")))
 
     llm.register_function("save_lead", on_save_lead)
 
@@ -362,6 +374,12 @@ async def run_bot(transport, phone: str | None, call_id: str | None = None, web_
         record.end_reason = "time_limit"
         await hang_up(0)
 
+    async def no_show_timer():
+        await asyncio.sleep(WEB_CONNECT_SEC)
+        logger.warning("Browser call never connected, closing it")
+        record.closed = True  # nobody was on the line: no call log, no webhook
+        await task.cancel()
+
     context = LLMContext()
     aggregators = LLMContextAggregatorPair(context, user_params=_user_params())
 
@@ -379,6 +397,7 @@ async def run_bot(transport, phone: str | None, call_id: str | None = None, web_
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
         logger.info(f"Call connected (caller={phone})")
+        stop_timers()  # the no-show timer
         # Ask the model to greet first.
         await task.queue_frames([LLMRunFrame()])
         timers.append(asyncio.create_task(call_timer()))
@@ -391,6 +410,8 @@ async def run_bot(transport, phone: str | None, call_id: str | None = None, web_
         asyncio.create_task(finish_call())
         await task.cancel()
 
+    if channel == "website":
+        timers.append(asyncio.create_task(no_show_timer()))
     try:
         await PipelineRunner(handle_sigint=False).run(task)
     finally:
@@ -418,20 +439,32 @@ async def bot(runner_args: RunnerArguments):
     params = {"webrtc": lambda: TransportParams(
         audio_in_enabled=True, audio_out_enabled=True, audio_in_filter=_noise_filter())}
     transport = await create_transport(runner_args, params)
-    web_page = website_page(runner_args)
-    if web_page and not WEB_GATE.try_start():
-        logger.warning(f"Website call refused: limit reached ({WEB_GATE.live} live, MAX_WEB_CALLS / WEB_CALLS_PER_HOUR)")
+    browser_call = not is_whatsapp_call(runner_args)
+    if browser_call and not WEB_GATE.try_start():
+        logger.warning(f"Browser call refused: limit reached ({WEB_GATE.live} live, MAX_WEB_CALLS / WEB_CALLS_PER_HOUR)")
         await refuse_call(transport)
         return
     try:
-        await run_bot(transport, caller_phone(runner_args), call_id_of(runner_args), web_page,
-                      website_caller_name(runner_args))
+        await run_bot(transport, caller_phone(runner_args), call_id_of(runner_args),
+                      website_page(runner_args), website_caller_name(runner_args))
     finally:
-        if web_page:
+        if browser_call:
             WEB_GATE.finish()
 
 
+def check_setup() -> None:
+    """Stop with a clear message if there is no Gemini key. Everyone uses their own; none is included."""
+    if not (os.getenv("GEMINI_API_KEY") or "").strip():
+        sys.exit("GEMINI_API_KEY is empty. Get your own free key at https://aistudio.google.com/apikey "
+                 "and put it in .env as GEMINI_API_KEY=..., then start the bot again.")
+    if not (os.getenv("KNOWLEDGE_FILE") or "").strip():
+        logger.warning(f"KNOWLEDGE_FILE is not set: answering with the sample data of {BUSINESS}. "
+                       "See 'Use it for your business' in the README.")
+
+
 if __name__ == "__main__":
+    check_setup()
+
     from pipecat.runner.run import main
 
     main()

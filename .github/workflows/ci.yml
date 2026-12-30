@@ -28,7 +28,7 @@ jobs:
       - name: Unit tests
         run: python -m pytest -q
       - name: Shell scripts
-        run: bash -n setup.sh healthcheck.sh
+        run: bash -n setup.sh healthcheck.sh deploy/make-caddyfile.sh
 
   docker:
     runs-on: ubuntu-latest

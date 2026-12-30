@@ -10,8 +10,8 @@ and none of them can break a call (all errors are logged and swallowed).
                         ({business} and {summary} are filled in)
   TIMEZONE              IANA zone for "now" given to the bot (default Asia/Dhaka),
                         so it knows if the office is open
-  MAX_WEB_CALLS         website calls allowed at the same time (default 3; 0 = website calls off)
-  WEB_CALLS_PER_HOUR    website calls allowed per hour, all visitors together (default 30)
+  MAX_WEB_CALLS         browser calls allowed at the same time (default 3; 0 = off, test page included)
+  WEB_CALLS_PER_HOUR    browser calls allowed per hour, all visitors together (default 30)
 """
 
 from __future__ import annotations

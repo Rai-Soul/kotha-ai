@@ -13,7 +13,7 @@
   <a href="https://github.com/Rai-Soul/kotha-ai/actions/workflows/ci.yml"><img src="https://github.com/Rai-Soul/kotha-ai/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-25D366" alt="MIT"></a>
   <img src="https://img.shields.io/badge/python-3.12-3776AB" alt="Python 3.12">
-  <a href="https://github.com/pipecat-ai/pipecat"><img src="https://img.shields.io/badge/Pipecat-1.18-6E56CF" alt="Pipecat"></a>
+  <a href="https://github.com/pipecat-ai/pipecat"><img src="https://img.shields.io/badge/Pipecat-1.19-6E56CF" alt="Pipecat"></a>
   <img src="https://img.shields.io/badge/Gemini-Live-4285F4" alt="Gemini Live">
   <a href="https://github.com/Rai-Soul/kotha-ai/stargazers"><img src="https://img.shields.io/github/stars/Rai-Soul/kotha-ai?style=social" alt="Stars"></a>
 </p>
@@ -96,6 +96,13 @@ Visitor taps AI CALL on your website (web/kotha-call.js)
 ## Quick start
 Two ways to run it. Both need the WhatsApp setup in [Connect WhatsApp](#connect-whatsapp-meta).
 
+**First, get your own Gemini key (free).** This repo contains no key, and the bot won't start without yours:
+1. Open https://aistudio.google.com/apikey and sign in with your Google account.
+2. Press **Create API key** and copy it.
+3. Paste it into `.env` as `GEMINI_API_KEY=...`. Keep `.env` private and never commit it.
+
+The free limits belong to your own Google account, so nobody else's calls use them.
+
 **Docker** (any Linux server with a public IP; the Docker setup is new, so please report any problems)
 ```bash
 git clone https://github.com/Rai-Soul/kotha-ai.git && cd kotha-ai
@@ -110,7 +117,7 @@ Open TCP 80/443 and UDP 32768-60999. Your webhook URL is `https://your.domain/wh
 | Item | Where |
 |---|---|
 | Linux VM with a public IP (1 GB RAM works; more is better) | Oracle Cloud Always Free (E2.1.Micro or Ampere A1) |
-| Gemini API key | https://aistudio.google.com/apikey |
+| Your own Gemini API key | https://aistudio.google.com/apikey |
 | Meta app with WhatsApp product + a **Cloud-API-only** number | https://developers.facebook.com |
 | Calling eligibility | Meta requires a messaging limit of **≥ 2,000/day** for real numbers (test numbers are exempt) |
 
@@ -135,6 +142,10 @@ sudo systemctl restart callbot && sudo systemctl start callbot-health.timer
 ```
 `setup.sh` prints your webhook URL, e.g. `https://203-0-113-10.sslip.io/whatsapp`
 (set `CALLBOT_HOST=your.domain` before running it to use your own domain).
+
+**Update later:** `git pull && bash setup.sh`. It keeps your `.env` and your Caddy host, and adds the website lock
+from `WEB_ORIGIN`. If your Caddyfile has other sites or your own edits, it leaves the file alone and tells you.
+It also stops, without changing anything, if `~/callbot` holds a different bot.
 
 ## Connect WhatsApp (Meta)
 1. **Permanent token**: Business Settings → Users → System users → add (Admin) → Assign assets:
@@ -174,9 +185,9 @@ Visitors can call your bot from your website, no WhatsApp needed. Add one line b
 ```
 `data-server` is your bot's host (the one in your Caddyfile). Website calls are **off until you set
 `WEB_ORIGIN`** to your site (e.g. `https://www.your-site.com`): Caddy then lets only pages on that site
-start a call (`deploy/Caddyfile`, or `WEB_ORIGIN=... bash setup.sh`, or `WEB_ORIGIN` in `.env` for Docker).
+start a call. Put `WEB_ORIGIN` in `.env`, then run `bash setup.sh` again (or `docker compose up -d` for Docker).
 `MAX_WEB_CALLS` (default 3 at once) and `WEB_CALLS_PER_HOUR` (default 30) keep strangers from using up
-your Gemini quota. Try it with `web/demo.html` (serve it from your `WEB_ORIGIN`).
+your Gemini quota; they count every browser call, the `/client` test page included. Try it with `web/demo.html` (serve it from your `WEB_ORIGIN`).
 
 **Let the bot open pages.** List them in your knowledge file; the bot offers them when they
 fit the conversation and opens one after the caller says yes:
@@ -219,7 +230,9 @@ lead then has their number, and the bot won't ask for their name again.
 | Bot stops talking when there's noise | Keep `NOISE_FILTER=rnnoise`; raise `VAD_CONFIDENCE` / `VAD_START_SECS` |
 | Bot answers in English to Bangla callers | Keep `LANGUAGE_RULE=bangla` (default) |
 | First call after a pause has no audio, redial works | Set `PUBLIC_IP` in `.env`; `ICE_LOG_LEVEL=INFO` shows the ICE checks in the log |
-| Website button: "Could not connect" | `/api/offer` not proxied → add it to your Caddyfile (see `deploy/Caddyfile`) |
+| Bot stops with "GEMINI_API_KEY is empty" | Put your own key in `.env` ([how](#quick-start)), then restart |
+| Trouble with the new voice model | Set `GEMINI_LIVE_MODEL=models/gemini-3.8-live` in `.env` (the previous model) and restart |
+| Website button: "Could not connect" | `/api/offer` not proxied → set `WEB_ORIGIN` in `.env` and run `setup.sh` again (see `deploy/Caddyfile`) |
 
 
 ## Use it for your business
